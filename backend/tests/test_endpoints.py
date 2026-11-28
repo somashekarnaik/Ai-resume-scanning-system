@@ -1,8 +1,16 @@
 import os
+import sys
 import tempfile
+import types
 import unittest
 from pathlib import Path
+from unittest.mock import Mock, patch
 from fastapi.testclient import TestClient
+
+TEST_DB = Path(tempfile.gettempdir()) / "test_resume_scanner.db"
+for variable in ("DATABASE_URL", "VERCEL", "AWS_LAMBDA_FUNCTION_NAME"):
+    os.environ.pop(variable, None)
+os.environ["DATABASE_PATH"] = str(TEST_DB)
 
 from App.main import app
 from App.database import create_tables, get_connection
@@ -11,13 +19,12 @@ from App.database import create_tables, get_connection
 class EndpointTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        test_db = Path(tempfile.gettempdir()) / "test_resume_scanner.db"
-        if test_db.exists():
+        if TEST_DB.exists():
             try:
-                test_db.unlink()
+                TEST_DB.unlink()
             except OSError:
                 pass
-        os.environ["DATABASE_PATH"] = str(test_db)
+        os.environ["DATABASE_PATH"] = str(TEST_DB)
         create_tables()
         cls.client = TestClient(app)
 
@@ -34,6 +41,43 @@ class EndpointTests(unittest.TestCase):
         self.assertEqual(res_home.status_code, 200)
         self.assertIn("text/html", res_home.headers["content-type"])
         self.assertIn("AI Resume Scanning System", res_home.text)
+
+    def test_vercel_requires_a_persistent_database(self):
+        previous_vercel = os.environ.get("VERCEL")
+        previous_database_url = os.environ.pop("DATABASE_URL", None)
+        os.environ["VERCEL"] = "1"
+        try:
+            with self.assertRaisesRegex(RuntimeError, "DATABASE_URL"):
+                get_connection()
+        finally:
+            if previous_vercel is None:
+                os.environ.pop("VERCEL", None)
+            else:
+                os.environ["VERCEL"] = previous_vercel
+            if previous_database_url is not None:
+                os.environ["DATABASE_URL"] = previous_database_url
+
+    def test_vercel_uses_configured_postgres_database(self):
+        database_url = "postgresql://neon.invalid/resume_scanner"
+        psycopg_module = types.ModuleType("psycopg")
+        psycopg_module.connect = Mock()
+        rows_module = types.ModuleType("psycopg.rows")
+        rows_module.dict_row = object()
+        with patch.dict(
+            os.environ,
+            {"VERCEL": "1", "DATABASE_URL": database_url},
+        ):
+            with patch.dict(
+                sys.modules,
+                {"psycopg": psycopg_module, "psycopg.rows": rows_module},
+            ):
+                get_connection()
+
+        psycopg_module.connect.assert_called_once_with(
+            database_url,
+            row_factory=rows_module.dict_row,
+        )
+
 
     def test_job_roles_and_matching(self):
         # Test GET /api/jobs/roles
@@ -81,6 +125,16 @@ class EndpointTests(unittest.TestCase):
         data = res_login.json()
         self.assertEqual(data["name"], "Jane Tester")
         self.assertEqual(data["user_id"], user_id)
+
+        repeated_login = self.client.post("/api/auth/login", json={
+            "email": test_email,
+            "password": "securepassword123",
+        })
+        self.assertEqual(repeated_login.status_code, 200)
+        self.assertNotEqual(
+            repeated_login.json()["session_token"],
+            data["session_token"],
+        )
 
         # Login with bad password
         res_bad = self.client.post("/api/auth/login", json={

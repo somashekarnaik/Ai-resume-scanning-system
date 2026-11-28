@@ -7,3 +7,4 @@ PyMuPDF
 python-docx
 python-dotenv
 openai>=1.0.0
+psycopg[binary]>=3.2,<4
