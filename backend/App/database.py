@@ -1,7 +1,57 @@
+import base64
+import hashlib
+import hmac
+import json
 import os
+import secrets
 import shutil
 import sqlite3
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+
+
+PASSWORD_ALGORITHM = "pbkdf2_sha256"
+PASSWORD_ITERATIONS = 310_000
+
+
+def _hash_password(password: str) -> str:
+    salt = os.urandom(16)
+    digest = hashlib.pbkdf2_hmac(
+        "sha256",
+        password.encode("utf-8"),
+        salt,
+        PASSWORD_ITERATIONS,
+    )
+    return "$".join(
+        [
+            PASSWORD_ALGORITHM,
+            str(PASSWORD_ITERATIONS),
+            base64.b64encode(salt).decode("ascii"),
+            base64.b64encode(digest).decode("ascii"),
+        ]
+    )
+
+
+def _verify_password(password: str, stored_password: str) -> bool:
+    parts = stored_password.split("$")
+    if len(parts) != 4 or parts[0] != PASSWORD_ALGORITHM:
+        # Allows existing development users created before password hashing.
+        return hmac.compare_digest(stored_password, password)
+
+    _, iterations, encoded_salt, encoded_digest = parts
+    try:
+        salt = base64.b64decode(encoded_salt, validate=True)
+        expected_digest = base64.b64decode(encoded_digest, validate=True)
+        actual_digest = hashlib.pbkdf2_hmac(
+            "sha256",
+            password.encode("utf-8"),
+            salt,
+            int(iterations),
+        )
+    except (TypeError, ValueError):
+        return False
+
+    return hmac.compare_digest(actual_digest, expected_digest)
 
 
 def _resolve_db_path() -> str:
@@ -79,10 +129,42 @@ def create_tables():
 
             extracted_text TEXT,
 
-            score REAL
+            score REAL,
+
+            resume_skills TEXT NOT NULL DEFAULT '[]',
+
+            expected_role TEXT,
+
+            matched_role TEXT,
+
+            matched_skills TEXT NOT NULL DEFAULT '[]',
+
+            created_at TEXT
 
         )
     """)
+
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS user_sessions (
+            token_hash TEXT PRIMARY KEY,
+            user_id INTEGER NOT NULL,
+            expires_at TEXT NOT NULL
+        )
+    """)
+
+    resume_columns = {
+        row["name"] for row in cursor.execute("PRAGMA table_info(resumes)")
+    }
+    new_resume_columns = {
+        "resume_skills": "TEXT NOT NULL DEFAULT '[]'",
+        "expected_role": "TEXT",
+        "matched_role": "TEXT",
+        "matched_skills": "TEXT NOT NULL DEFAULT '[]'",
+        "created_at": "TEXT",
+    }
+    for column, definition in new_resume_columns.items():
+        if column not in resume_columns:
+            cursor.execute(f"ALTER TABLE resumes ADD COLUMN {column} {definition}")
 
 
     connection.commit()
@@ -111,7 +193,7 @@ def create_user(
             (
                 name,
                 email,
-                password
+                _hash_password(password)
             )
         )
 
@@ -144,13 +226,9 @@ def get_user(
         """
         SELECT *
         FROM users
-        WHERE email = ?
-        AND password = ?
+        WHERE lower(email) = lower(?)
         """,
-        (
-            email,
-            password
-        )
+        (email,)
     )
 
 
@@ -158,14 +236,83 @@ def get_user(
 
     connection.close()
 
+    if user is None or not _verify_password(password, user["password"]):
+        return None
+
     return user
+
+
+def create_session(user_id):
+    token = secrets.token_urlsafe(32)
+    token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    expires_at = (datetime.now(timezone.utc) + timedelta(days=30)).isoformat()
+
+    connection = get_connection()
+    try:
+        connection.execute(
+            """
+            INSERT INTO user_sessions (token_hash, user_id, expires_at)
+            VALUES (?, ?, ?)
+            """,
+            (token_hash, user_id, expires_at),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+    return token
+
+
+def get_session_user_id(token):
+    token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    connection = get_connection()
+    try:
+        row = connection.execute(
+            """
+            SELECT user_id, expires_at
+            FROM user_sessions
+            WHERE token_hash = ?
+            """,
+            (token_hash,),
+        ).fetchone()
+        if row is None:
+            return None
+
+        if datetime.fromisoformat(row["expires_at"]) <= datetime.now(timezone.utc):
+            connection.execute(
+                "DELETE FROM user_sessions WHERE token_hash = ?",
+                (token_hash,),
+            )
+            connection.commit()
+            return None
+
+        return row["user_id"]
+    finally:
+        connection.close()
+
+
+def delete_session(token):
+    token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    connection = get_connection()
+    try:
+        connection.execute(
+            "DELETE FROM user_sessions WHERE token_hash = ?",
+            (token_hash,),
+        )
+        connection.commit()
+    finally:
+        connection.close()
 
 
 def save_resume(
     user_id,
     filename,
     text,
-    score
+    score,
+    resume_skills=None,
+    expected_role=None,
+    matched_role=None,
+    matched_skills=None,
 ):
 
     connection = get_connection()
@@ -180,15 +327,25 @@ def save_resume(
             user_id,
             filename,
             extracted_text,
-            score
+            score,
+            resume_skills,
+            expected_role,
+            matched_role,
+            matched_skills,
+            created_at
         )
-        VALUES (?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             user_id,
             filename,
             text,
-            score
+            score,
+            json.dumps(resume_skills or []),
+            expected_role,
+            matched_role,
+            json.dumps(matched_skills or []),
+            datetime.now(timezone.utc).isoformat(),
         )
     )
 
@@ -196,3 +353,34 @@ def save_resume(
     connection.commit()
 
     connection.close()
+
+
+def get_resume_history(user_id):
+    connection = get_connection()
+    try:
+        rows = connection.execute(
+            """
+            SELECT id, filename, score, resume_skills, expected_role,
+                   matched_role, matched_skills, created_at
+            FROM resumes
+            WHERE user_id = ?
+            ORDER BY id DESC
+            """,
+            (user_id,),
+        ).fetchall()
+    finally:
+        connection.close()
+
+    return [
+        {
+            "id": row["id"],
+            "filename": row["filename"],
+            "overall_score": row["score"],
+            "resume_skills": json.loads(row["resume_skills"] or "[]"),
+            "expected_role": row["expected_role"],
+            "matched_role": row["matched_role"],
+            "matched_skills": json.loads(row["matched_skills"] or "[]"),
+            "created_at": row["created_at"],
+        }
+        for row in rows
+    ]

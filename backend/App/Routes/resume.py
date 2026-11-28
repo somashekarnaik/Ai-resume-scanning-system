@@ -3,10 +3,10 @@ import uuid
 import base64
 from pathlib import Path
 
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, UploadFile
 from fastapi.responses import StreamingResponse
 
-from ..database import save_resume
+from ..database import get_resume_history, get_session_user_id, save_resume
 from ..services.docx_parser import extract_docx_text
 from ..services.pdf_parser import extract_pdf_text
 from ..services.resume_analyzer import analyze_resume
@@ -43,6 +43,21 @@ def _resolve_upload_folder() -> Path:
 
 
 UPLOAD_FOLDER = _resolve_upload_folder()
+
+
+def authenticated_user_id(authorization: str | None = Header(default=None)):
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="Please log in to continue.")
+
+    user_id = get_session_user_id(authorization.removeprefix("Bearer "))
+    if user_id is None:
+        raise HTTPException(status_code=401, detail="Your login session has expired.")
+    return user_id
+
+
+@router.get("/history")
+def resume_history(user_id: int = Depends(authenticated_user_id)):
+    return get_resume_history(user_id)
 
 
 def _save_uploaded_file(file: UploadFile, subfolder: Path | None = None):
@@ -96,7 +111,7 @@ async def upload_resume(
     photo: UploadFile | None = File(default=None),
     job_description: str = Form(default=""),
     expected_role: str = Form(default="Python Developer"),
-    user_id: int = Form(1),
+    user_id: int = Depends(authenticated_user_id),
 ):
     extension = Path(file.filename or "").suffix.lower()
 
@@ -130,7 +145,6 @@ async def upload_resume(
         job_description = expected_job["description"]
 
     result = analyze_resume(resume_text, job_description)
-    save_resume(user_id, file.filename, resume_text, result["overall_score"])
     matching_jobs = match_jobs(result["resume_skills"])
     expected_score = result["skill_score"]
     recommended_job = expected_job
@@ -156,6 +170,17 @@ async def upload_resume(
                 f"Your resume matched {expected_score}% of the selected role's listed skills. "
                 "No stronger match was found in the current role catalog."
             )
+
+    save_resume(
+        user_id,
+        file.filename,
+        resume_text,
+        result["overall_score"],
+        resume_skills=result["resume_skills"],
+        expected_role=expected_role,
+        matched_role=recommended_job["title"],
+        matched_skills=result["matched_skills"],
+    )
 
     sample_resume = (
         build_sample_resume(recommended_job, result["resume_skills"])

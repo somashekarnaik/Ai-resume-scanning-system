@@ -5,7 +5,7 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from App.main import app
-from App.database import create_tables
+from App.database import create_tables, get_connection
 
 
 class EndpointTests(unittest.TestCase):
@@ -60,9 +60,17 @@ class EndpointTests(unittest.TestCase):
             "email": test_email,
             "password": "securepassword123"
         })
-        self.assertEqual(res_reg.status_code, 200)
+        self.assertEqual(res_reg.status_code, 201)
         user_id = res_reg.json().get("user_id")
         self.assertIsNotNone(user_id)
+
+        connection = get_connection()
+        stored_password = connection.execute(
+            "SELECT password FROM users WHERE id = ?", (user_id,)
+        ).fetchone()["password"]
+        connection.close()
+        self.assertNotEqual(stored_password, "securepassword123")
+        self.assertTrue(stored_password.startswith("pbkdf2_sha256$"))
 
         # Login
         res_login = self.client.post("/api/auth/login", json={
@@ -81,10 +89,39 @@ class EndpointTests(unittest.TestCase):
         })
         self.assertEqual(res_bad.status_code, 401)
 
+        # Accounts created before password hashing remain able to sign in.
+        legacy_email = f"legacy_{os.urandom(4).hex()}@example.com"
+        connection = get_connection()
+        connection.execute(
+            "INSERT INTO users (name, email, password) VALUES (?, ?, ?)",
+            ("Legacy User", legacy_email, "pass"),
+        )
+        connection.commit()
+        connection.close()
+        legacy_login = self.client.post("/api/auth/login", json={
+            "email": legacy_email,
+            "password": "pass",
+        })
+        self.assertEqual(legacy_login.status_code, 200)
+
     def test_resume_upload_endpoint(self):
         sample_pdf = Path(__file__).resolve().parents[2] / "sample_resume.pdf"
         if not sample_pdf.exists():
             return
+
+        email = f"resume_{os.urandom(4).hex()}@example.com"
+        registration = self.client.post("/api/auth/register", json={
+            "name": "Resume Tester",
+            "email": email,
+            "password": "securepassword123",
+        })
+        self.assertEqual(registration.status_code, 201)
+        login = self.client.post("/api/auth/login", json={
+            "email": email,
+            "password": "securepassword123",
+        })
+        self.assertEqual(login.status_code, 200)
+        headers = {"Authorization": f"Bearer {login.json()['session_token']}"}
 
         with open(sample_pdf, "rb") as f:
             res = self.client.post(
@@ -92,8 +129,8 @@ class EndpointTests(unittest.TestCase):
                 files={"file": ("sample_resume.pdf", f, "application/pdf")},
                 data={
                     "expected_role": "Python Developer",
-                    "user_id": "1",
                 },
+                headers=headers,
             )
         self.assertEqual(res.status_code, 200)
         data = res.json()
@@ -101,6 +138,44 @@ class EndpointTests(unittest.TestCase):
         self.assertIn("resume_skills", data)
         self.assertIn("matching_jobs", data)
         self.assertIn("tailored_resume_docx_base64", data)
+
+        unauthorized_history = self.client.get("/api/resume/history")
+        self.assertEqual(unauthorized_history.status_code, 401)
+
+        history = self.client.get("/api/resume/history", headers=headers)
+        self.assertEqual(history.status_code, 200)
+        saved_analyses = history.json()
+        self.assertEqual(len(saved_analyses), 1)
+        self.assertEqual(saved_analyses[0]["overall_score"], data["overall_score"])
+        self.assertEqual(saved_analyses[0]["resume_skills"], data["resume_skills"])
+        self.assertEqual(
+            saved_analyses[0]["matched_role"],
+            data["recommended_job"]["title"],
+        )
+
+        other_email = f"other_{os.urandom(4).hex()}@example.com"
+        self.client.post("/api/auth/register", json={
+            "name": "Other User",
+            "email": other_email,
+            "password": "securepassword123",
+        })
+        other_login = self.client.post("/api/auth/login", json={
+            "email": other_email,
+            "password": "securepassword123",
+        })
+        self.assertEqual(
+            self.client.get(
+                "/api/resume/history",
+                headers={"Authorization": f"Bearer {other_login.json()['session_token']}"},
+            ).json(),
+            [],
+        )
+        logout = self.client.post("/api/auth/logout", headers=headers)
+        self.assertEqual(logout.status_code, 200)
+        self.assertEqual(
+            self.client.get("/api/resume/history", headers=headers).status_code,
+            401,
+        )
 
 
 if __name__ == "__main__":

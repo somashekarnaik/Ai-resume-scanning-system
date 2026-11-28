@@ -1,27 +1,53 @@
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class RegisterRequest(BaseModel):
 
-    name: str
+    name: str = Field(min_length=2, max_length=80)
 
-    email: str
+    email: str = Field(min_length=5, max_length=254)
 
-    password: str
+    password: str = Field(min_length=8, max_length=128)
+
+    @field_validator("name")
+    @classmethod
+    def normalize_name(cls, value: str) -> str:
+        normalized = " ".join(value.split())
+        if len(normalized) < 2:
+            raise ValueError("Name must contain at least two characters.")
+        return normalized
+
+    @field_validator("email")
+    @classmethod
+    def normalize_email(cls, value: str) -> str:
+        normalized = value.strip().lower()
+        local_part, separator, domain = normalized.partition("@")
+        if not separator or not local_part or "." not in domain:
+            raise ValueError("Enter a valid email address.")
+        return normalized
 
 
 class LoginRequest(BaseModel):
 
-    email: str
+    email: str = Field(min_length=5, max_length=254)
 
-    password: str
+    password: str = Field(min_length=1, max_length=128)
+
+    @field_validator("email")
+    @classmethod
+    def normalize_email(cls, value: str) -> str:
+        normalized = value.strip().lower()
+        local_part, separator, domain = normalized.partition("@")
+        if not separator or not local_part or "." not in domain:
+            raise ValueError("Enter a valid email address.")
+        return normalized
 
 
 class JobMatchRequest(BaseModel):
 
-    skills: str
+    skills: str = Field(min_length=1, max_length=3000)
 
 
 class SampleResumeRequest(BaseModel):

@@ -45,6 +45,37 @@ body {
     margin-left: 20px;
 }
 
+.nav-links {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.navbar .nav-links a {
+    margin-left: 0;
+    padding: 9px 12px;
+    border-radius: 8px;
+}
+
+.navbar .nav-links .nav-cta {
+    background: white;
+    color: #182848;
+    font-weight: bold;
+}
+
+.hero-login-link {
+    display: block;
+    width: fit-content;
+    margin: 18px auto 0;
+    color: white;
+    text-decoration: none;
+}
+
+.hero-login-link:hover,
+.nav-links a:hover {
+    text-decoration: underline;
+}
+
 .hero {
     background: linear-gradient(
         135deg,
@@ -294,8 +325,31 @@ button:hover {
     margin-top: 15px;
 }
 
+.score-card .role-name {
+    font-size: 24px;
+    overflow-wrap: anywhere;
+}
+
 .result-card {
     margin-top: 20px;
+}
+
+.resume-history-entry {
+    margin-top: 16px;
+    padding: 18px;
+    border: 1px solid #dfe5f5;
+    border-radius: 10px;
+    background: #f7f9ff;
+}
+
+.resume-history-entry h3 {
+    margin-bottom: 8px;
+    color: #182848;
+}
+
+.resume-history-entry p {
+    margin: 6px 0;
+    line-height: 1.5;
 }
 
 .skill {
@@ -427,6 +481,19 @@ footer {
 @media(max-width:700px) {
     .navbar {
         padding: 14px 18px;
+        align-items: flex-start;
+        gap: 12px;
+    }
+
+    .nav-links {
+        justify-content: flex-end;
+        flex-wrap: wrap;
+        gap: 4px;
+    }
+
+    .navbar .nav-links a {
+        padding: 8px 6px;
+        font-size: 14px;
     }
 
     .logo {

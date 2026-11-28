@@ -28,7 +28,7 @@ function showMessage(elementId, message, isError = false) {
 function getAuthenticatedUser() {
     try {
         const user = JSON.parse(localStorage.getItem("user") || "null");
-        return user && user.user_id ? user : null;
+        return user && user.user_id && user.session_token ? user : null;
     } catch (error) {
         console.error("Could not read the saved login session:", error);
         return null;
@@ -103,13 +103,14 @@ async function loginUser(event) {
             user_id: data.user_id,
             name: data.name,
             email,
+            session_token: data.session_token,
         }));
         localStorage.setItem("user_name", data.name);
 
         showMessage("loginMessage", "Login successful! Redirecting...");
 
         setTimeout(() => {
-            window.location.href = "upload-resume.html";
+            window.location.href = "dashboard.html";
         }, 800);
     } catch (error) {
         console.error(error);
@@ -238,6 +239,83 @@ function displayJobMatches(data) {
     populateResultList("recommendations", data.recommendations || []);
 }
 
+async function loadResumeHistory(user) {
+    const historyContainer = document.getElementById("resumeHistory");
+    const historyStatus = document.getElementById("resumeHistoryStatus");
+    if (!historyContainer || !historyStatus) return;
+
+    try {
+        const response = await fetch(
+            apiUrl("/api/resume/history"),
+            {
+                headers: {
+                    Authorization: `Bearer ${user.session_token}`,
+                },
+            }
+        );
+        const history = await response.json();
+        if (!response.ok) {
+            throw new Error(history.detail || "Could not load previous resume analyses.");
+        }
+
+        const latest = history[0];
+        if (latest) {
+            document.getElementById("resumeScore").textContent =
+                `${Number(latest.overall_score || 0).toFixed(1)}%`;
+            document.getElementById("skillsCount").textContent =
+                String(latest.resume_skills.length);
+            document.getElementById("jobsCount").textContent =
+                latest.matched_role || "Not available";
+        }
+
+        historyContainer.replaceChildren();
+        if (!history.length) {
+            historyStatus.textContent = "No resume analyses yet. Upload a resume to get started.";
+            return;
+        }
+
+        historyStatus.textContent = "";
+        history.forEach((analysis) => {
+            const card = document.createElement("article");
+            card.className = "resume-history-entry";
+
+            const heading = document.createElement("h3");
+            heading.textContent = analysis.filename || "Resume analysis";
+
+            const score = document.createElement("p");
+            score.textContent =
+                `Score: ${Number(analysis.overall_score || 0).toFixed(1)}%`;
+
+            const role = document.createElement("p");
+            role.textContent =
+                `Target role: ${analysis.expected_role || "Not specified"} · ` +
+                `Matched role: ${analysis.matched_role || "Not available"}`;
+
+            const skillsLabel = document.createElement("p");
+            skillsLabel.textContent = "Skills extracted:";
+
+            const skills = document.createElement("div");
+            if (analysis.resume_skills.length) {
+                analysis.resume_skills.forEach((skill) => {
+                    const item = document.createElement("span");
+                    item.className = "skill";
+                    item.textContent = skill;
+                    skills.append(item);
+                });
+            } else {
+                skills.textContent = "No skills were saved for this analysis.";
+            }
+
+            card.append(heading, score, role, skillsLabel, skills);
+            historyContainer.append(card);
+        });
+    } catch (error) {
+        console.error("Could not load resume history:", error);
+        historyStatus.textContent =
+            error.message || "Could not load your previous resume analyses.";
+    }
+}
+
 function downloadTailoredResume(button) {
     if (!currentTailoredResumeBase64) return;
 
@@ -254,7 +332,24 @@ function downloadTailoredResume(button) {
     URL.revokeObjectURL(url);
 }
 
-function logoutUser() {
+async function logoutUser() {
+    const user = getAuthenticatedUser();
+    if (user) {
+        try {
+            const response = await fetch(apiUrl("/api/auth/logout"), {
+                method: "POST",
+                headers: {
+                    Authorization: `Bearer ${user.session_token}`,
+                },
+            });
+            if (!response.ok) {
+                throw new Error("The login session could not be revoked.");
+            }
+        } catch (error) {
+            console.error("Could not revoke login session:", error);
+        }
+    }
+
     localStorage.removeItem("user");
     localStorage.removeItem("user_id");
     localStorage.removeItem("user_name");
@@ -502,8 +597,6 @@ async function uploadResume() {
     formData.append("file", file);
     formData.append("job_description", jobDescription ? jobDescription.value : "");
     formData.append("expected_role", expectedRole ? expectedRole.value : "Python Developer");
-    formData.append("user_id", String(user.user_id));
-
     if (capturedPhotoFile) {
         formData.append("photo", capturedPhotoFile, capturedPhotoFile.name);
     }
@@ -515,6 +608,9 @@ async function uploadResume() {
         }
         const response = await fetch(apiUrl("/api/resume/upload"), {
             method: "POST",
+            headers: {
+                Authorization: `Bearer ${user.session_token}`,
+            },
             body: formData,
         });
 
@@ -544,18 +640,11 @@ async function uploadResume() {
 }
 
 document.addEventListener("DOMContentLoaded", () => {
-    if (document.body.dataset.entryGate === "true") {
-        window.location.replace(
-            getAuthenticatedUser() ? "upload-resume.html" : "register.html"
-        );
-        return;
-    }
-
     if (
         document.body.dataset.authRequired === "true" &&
         !getAuthenticatedUser()
     ) {
-        window.location.replace("register.html");
+        window.location.replace("login.html");
         return;
     }
 
@@ -568,25 +657,8 @@ document.addEventListener("DOMContentLoaded", () => {
         userNameEl.textContent = authUser.name || "User";
     }
 
-    const savedResumeResult = localStorage.getItem("resume_result");
-    if (savedResumeResult) {
-        try {
-            const parsed = JSON.parse(savedResumeResult);
-            const resumeScoreEl = document.getElementById("resumeScore");
-            const skillsCountEl = document.getElementById("skillsCount");
-            const jobsCountEl = document.getElementById("jobsCount");
-            if (resumeScoreEl && parsed.overall_score !== undefined) {
-                resumeScoreEl.textContent = `${Number(parsed.overall_score).toFixed(1)}%`;
-            }
-            if (skillsCountEl && parsed.resume_skills) {
-                skillsCountEl.textContent = parsed.resume_skills.length;
-            }
-            if (jobsCountEl && parsed.matched_skills) {
-                jobsCountEl.textContent = parsed.matched_skills.length;
-            }
-        } catch (e) {
-            console.error("Could not parse saved resume result:", e);
-        }
+    if (authUser) {
+        loadResumeHistory(authUser);
     }
 
     // Attach logout handlers
