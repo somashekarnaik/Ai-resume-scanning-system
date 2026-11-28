@@ -16,17 +16,14 @@ for folder in [str(backend_dir), str(root_dir)]:
     if folder not in sys.path:
         sys.path.insert(0, folder)
 
-# Configure serverless writable paths
-if os.getenv("VERCEL") or os.getenv("AWS_LAMBDA_FUNCTION_NAME"):
-    if not os.getenv("DATABASE_URL"):
-        raise RuntimeError(
-            "Set DATABASE_URL to a persistent PostgreSQL database for deployed use."
-        )
+is_serverless = bool(os.getenv("VERCEL") or os.getenv("AWS_LAMBDA_FUNCTION_NAME"))
+
+if is_serverless:
     os.environ.setdefault("UPLOAD_DIR", "/tmp/uploads")
 
 from App.main import app  # noqa: E402
 
-if os.getenv("VERCEL") or os.getenv("AWS_LAMBDA_FUNCTION_NAME"):
+if is_serverless and os.getenv("DATABASE_URL"):
     from backend.migrate_sqlite_to_neon import migrate  # noqa: E402
 
     migrated_users, migrated_resumes = migrate(
@@ -38,6 +35,11 @@ if os.getenv("VERCEL") or os.getenv("AWS_LAMBDA_FUNCTION_NAME"):
             f"Migrated {migrated_users} existing users and "
             f"{migrated_resumes} resume records to PostgreSQL."
         )
+elif is_serverless:
+    print(
+        "DATABASE_URL is unset; database-backed API routes require a "
+        "persistent PostgreSQL database."
+    )
 
 # Export handler for Vercel Serverless Functions
 handler = app

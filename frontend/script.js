@@ -1,4 +1,8 @@
-const API_URL = (import.meta.env.VITE_API_URL || "").replace(/\/+$/, "");
+const configuredApiUrl = (import.meta.env.VITE_API_URL || "").replace(/\/+$/, "");
+const localApiUrl = /^https?:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?(?:\/|$)/i.test(
+    configuredApiUrl,
+);
+const API_URL = import.meta.env.PROD && localApiUrl ? "" : configuredApiUrl;
 let cameraStream = null;
 let capturedPhotoFile = null;
 

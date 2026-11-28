@@ -28,6 +28,13 @@ $env:VITE_API_URL = "https://api.example.com"
 npm run build
 ```
 
+For production builds, a local `VITE_API_URL` such as `http://localhost:8000` is
+ignored so API calls stay on the deployed site's origin. On Vercel, set
+`DATABASE_URL` to the Neon PostgreSQL connection string in the project environment
+settings for database-backed features such as registration, login, and resume history.
+Without it, the public pages and health check remain available, but database-backed
+API routes cannot operate; the app does not fall back to ephemeral SQLite.
+
 For cross-origin deployment, set `BACKEND_CORS_ORIGINS` in the backend environment
 to a comma-separated list of trusted frontend origins. Local Vite origins are
 allowed by default. Keep secrets such as `OPENAI_API_KEY` on the backend only.

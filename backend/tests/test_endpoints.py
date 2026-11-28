@@ -1,4 +1,5 @@
 import os
+import runpy
 import sys
 import tempfile
 import types
@@ -56,6 +57,18 @@ class EndpointTests(unittest.TestCase):
                 os.environ["VERCEL"] = previous_vercel
             if previous_database_url is not None:
                 os.environ["DATABASE_URL"] = previous_database_url
+
+    def test_vercel_entrypoint_serves_health_without_database_url(self):
+        entrypoint = Path(__file__).resolve().parents[2] / "api" / "index.py"
+        with patch.dict(os.environ, {"VERCEL": "1"}, clear=False):
+            os.environ.pop("DATABASE_URL", None)
+            deployed_module = runpy.run_path(str(entrypoint))
+
+        client = TestClient(deployed_module["app"])
+        response = client.get("/health")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"status": "OK"})
+        self.assertEqual(client.get("/").status_code, 200)
 
     def test_vercel_uses_configured_postgres_database(self):
         database_url = "postgresql://neon.invalid/resume_scanner"
