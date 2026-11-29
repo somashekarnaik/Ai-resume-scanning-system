@@ -1,13 +1,16 @@
 import os
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 
 from fastapi.middleware.cors import (
     CORSMiddleware
 )
 
 from .database import (
+    DatabaseConfigurationError,
     create_tables
 )
 
@@ -52,6 +55,21 @@ except Exception as error:
     print(f"Warning: Database initialization returned: {error}")
 
 
+@app.exception_handler(DatabaseConfigurationError)
+async def database_configuration_error(
+    _request: Request,
+    _error: DatabaseConfigurationError,
+):
+    return JSONResponse(
+        status_code=503,
+        content={
+            "detail": (
+                "Authentication is temporarily unavailable because the database "
+                "service is not configured. Set DATABASE_URL and redeploy."
+            )
+        },
+    )
+
 
 app.include_router(
     auth.router
@@ -85,7 +103,7 @@ def health():
     }
 
 
-# Serve the Vite build from the FastAPI app after Vercel completes the frontend build.
-frontend_directory = Path(__file__).resolve().parents[2] / "frontend" / "dist"
-if frontend_directory.is_dir():
-    app.frontend("/", directory=frontend_directory)
+# This keeps the FastAPI app usable when it is run directly. On Vercel, the
+# compiled frontend is served from `outputDirectory` in vercel.json instead.
+frontend_directory = Path(__file__).resolve().parents[2] / "frontend"
+app.mount("/", StaticFiles(directory=frontend_directory, html=True), name="frontend")

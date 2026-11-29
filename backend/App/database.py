@@ -13,6 +13,10 @@ PASSWORD_ALGORITHM = "pbkdf2_sha256"
 PASSWORD_ITERATIONS = 310_000
 
 
+class DatabaseConfigurationError(RuntimeError):
+    """Raised when the deployed application cannot access its database."""
+
+
 def _hash_password(password: str) -> str:
     salt = os.urandom(16)
     digest = hashlib.pbkdf2_hmac(
@@ -83,13 +87,13 @@ def get_connection():
             import psycopg
             from psycopg.rows import dict_row
         except ImportError as error:
-            raise RuntimeError(
+            raise DatabaseConfigurationError(
                 "Install psycopg to connect to the configured PostgreSQL database."
             ) from error
         return psycopg.connect(database_url, row_factory=dict_row)
 
     if os.getenv("VERCEL") or os.getenv("AWS_LAMBDA_FUNCTION_NAME"):
-        raise RuntimeError(
+        raise DatabaseConfigurationError(
             "Set DATABASE_URL to a persistent PostgreSQL database for deployed use."
         )
 

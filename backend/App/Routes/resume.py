@@ -1,4 +1,5 @@
 import shutil
+import tempfile
 import uuid
 import base64
 from pathlib import Path
@@ -37,7 +38,9 @@ def _resolve_upload_folder() -> Path:
     try:
         folder.mkdir(parents=True, exist_ok=True)
     except OSError:
-        folder = Path("/tmp/uploads")
+        # Vercel provides /tmp on Linux. Using the platform temp folder here
+        # also lets the serverless entrypoint be imported on Windows.
+        folder = Path(tempfile.gettempdir()) / "uploads"
         folder.mkdir(parents=True, exist_ok=True)
     return folder
 

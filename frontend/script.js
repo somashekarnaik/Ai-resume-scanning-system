@@ -10,6 +10,22 @@ function apiUrl(path) {
     return `${API_URL}${path}`;
 }
 
+async function readApiJson(response) {
+    const responseText = await response.text();
+
+    if (!responseText) {
+        return {};
+    }
+
+    try {
+        return JSON.parse(responseText);
+    } catch {
+        throw new Error(
+            `The server returned an invalid response (HTTP ${response.status}). Please try again.`,
+        );
+    }
+}
+
 async function checkBackend() {
     try {
         const response = await fetch(apiUrl("/health"));
@@ -60,7 +76,7 @@ async function registerUser(event) {
             body: JSON.stringify({ name, email, password }),
         });
 
-        const data = await response.json();
+        const data = await readApiJson(response);
 
         if (!response.ok) {
             throw new Error(data.detail || "Registration failed.");
@@ -97,7 +113,7 @@ async function loginUser(event) {
             body: JSON.stringify({ email, password }),
         });
 
-        const data = await response.json();
+        const data = await readApiJson(response);
 
         if (!response.ok) {
             throw new Error(data.detail || "Login failed.");
