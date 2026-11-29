@@ -103,7 +103,11 @@ def health():
     }
 
 
-# This keeps the FastAPI app usable when it is run directly. On Vercel, the
-# compiled frontend is served from `outputDirectory` in vercel.json instead.
-frontend_directory = Path(__file__).resolve().parents[2] / "frontend"
+# Vercel's FastAPI runtime routes requests to this application. Its build
+# command creates frontend/dist before the Python function is bundled.
+# Fall back to the source directory for local backend-only development.
+frontend_source_directory = Path(__file__).resolve().parents[2] / "frontend"
+frontend_directory = frontend_source_directory / "dist"
+if not frontend_directory.is_dir():
+    frontend_directory = frontend_source_directory
 app.mount("/", StaticFiles(directory=frontend_directory, html=True), name="frontend")
