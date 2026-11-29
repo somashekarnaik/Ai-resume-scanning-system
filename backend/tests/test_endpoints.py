@@ -70,6 +70,20 @@ class EndpointTests(unittest.TestCase):
         self.assertEqual(response.json(), {"status": "OK"})
         self.assertEqual(client.get("/").status_code, 200)
 
+    def test_vercel_entrypoint_skips_migration_without_legacy_database(self):
+        entrypoint = Path(__file__).resolve().parents[2] / "api" / "index.py"
+        with patch.dict(
+            os.environ,
+            {"VERCEL": "1", "DATABASE_URL": "postgresql://neon.invalid/resume_scanner"},
+        ):
+            with patch.object(Path, "is_file", return_value=False):
+                deployed_module = runpy.run_path(str(entrypoint))
+
+        client = TestClient(deployed_module["app"])
+        response = client.get("/health")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"status": "OK"})
+
     def test_vercel_uses_configured_postgres_database(self):
         database_url = "postgresql://neon.invalid/resume_scanner"
         psycopg_module = types.ModuleType("psycopg")
