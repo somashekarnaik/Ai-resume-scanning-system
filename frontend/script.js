@@ -1,8 +1,9 @@
-const configuredApiUrl = (import.meta.env.VITE_API_URL || "").replace(/\/+$/, "");
+const viteEnv = import.meta.env || {};
+const configuredApiUrl = (viteEnv.VITE_API_URL || "").replace(/\/+$/, "");
 const localApiUrl = /^https?:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?(?:\/|$)/i.test(
     configuredApiUrl,
 );
-const API_URL = import.meta.env.PROD && localApiUrl ? "" : configuredApiUrl;
+const API_URL = viteEnv.PROD && localApiUrl ? "" : configuredApiUrl;
 let cameraStream = null;
 let capturedPhotoFile = null;
 
@@ -706,6 +707,20 @@ document.addEventListener("DOMContentLoaded", () => {
 
     const registerForm = document.getElementById("registerForm");
     const loginForm = document.getElementById("loginForm");
+    const loginPassword = document.getElementById("loginPassword");
+    const toggleLoginPassword = document.getElementById("toggleLoginPassword");
+    if (loginPassword && toggleLoginPassword) {
+        toggleLoginPassword.addEventListener("click", () => {
+            const isHidden = loginPassword.type === "password";
+            loginPassword.type = isHidden ? "text" : "password";
+            toggleLoginPassword.classList.toggle("is-visible", isHidden);
+            toggleLoginPassword.setAttribute("aria-pressed", String(isHidden));
+            toggleLoginPassword.setAttribute(
+                "aria-label",
+                isHidden ? "Hide password" : "Show password",
+            );
+        });
+    }
     const uploadButton = document.getElementById("uploadButton");
     const cameraButton = document.getElementById("cameraButton");
     const uploadPhotoButton = document.getElementById("uploadPhotoButton");
